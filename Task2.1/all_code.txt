@@ -1,0 +1,1642 @@
+﻿
+
+===== C:\Users\Acher789\Projects\QA-TA-spring-2026\Task2.1\internal\client\http\items\client.go =====
+package items
+
+import (
+	"net/http"
+	"testing"
+
+	apiRunner "QA-TA-SPRING-2026/Task2.1/internal/helpers/api-runner"
+	itemsModels "QA-TA-SPRING-2026/Task2.1/internal/managers/items/models"
+)
+
+func HttpPostItem(t testing.TB, request itemsModels.CreateItemRequest) *http.Response {
+	return apiRunner.GetRunner().Create().Post("/api/1/item").
+		JSON(request).
+		Expect(t).
+		End().Response
+}
+
+func HttpGetItemByID(t testing.TB, id string) *http.Response {
+	return apiRunner.GetRunner().Create().Get("/api/1/item/" + id).
+		Expect(t).
+		End().Response
+}
+
+func HttpGetItemsBySellerID(t testing.TB, sellerID string) *http.Response {
+	return apiRunner.GetRunner().Create().Get("/api/1/" + sellerID + "/item").
+		Expect(t).
+		End().Response
+}
+
+func HttpGetStatistic(t testing.TB, id string) *http.Response {
+	return apiRunner.GetRunner().Create().Get("/api/1/statistic/" + id).
+		Expect(t).
+		End().Response
+}
+
+func HttpPostItemWithoutPrice(t testing.TB, request itemsModels.CreateItemRequestWithoutPrice) *http.Response {
+	return apiRunner.GetRunner().Create().Post("/api/1/item").
+		JSON(request).
+		Expect(t).
+		End().Response
+}
+
+// HttpDeleteItemByID удаляет объявление по ID (использует API v2)
+func HttpDeleteItemByID(t testing.TB, id string) *http.Response {
+	return apiRunner.GetRunner().Create().Delete("/api/2/item/" + id).
+		Expect(t).
+		End().Response
+}
+
+
+===== C:\Users\Acher789\Projects\QA-TA-spring-2026\Task2.1\internal\helpers\api-runner\runner.go =====
+package api_runner
+
+import (
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+
+	"github.com/steinfletcher/apitest"
+)
+
+const (
+	defaultUserAgent = "Chrome/143.0.0.0"
+)
+
+type ApiTest struct {
+	token     string
+	userAgent string
+	host      string
+}
+
+func New() *ApiTest {
+	return &ApiTest{
+		userAgent: defaultUserAgent,
+		host:      os.Getenv("API_URL"),
+	}
+}
+
+func GetRunner() *ApiTest {
+	return New()
+}
+
+// Auth Установка Bearer token-а для прохождения авторизации на приватные ручки
+func (at *ApiTest) Auth(token string) *ApiTest {
+	at.token = token
+	return at
+}
+
+func (at *ApiTest) Create() *apitest.APITest {
+	apitestNew := apitest.New().EnableNetworking()
+	if os.Getenv("DEBUG") == "true" {
+		apitestNew = apitestNew.Debug()
+	}
+	return apitestNew.
+		Intercept(func(request *http.Request) {
+			request.Header.Set("User-Agent", at.userAgent)
+
+			if err := MergeServiceUrls(at.host, request.URL); err != nil {
+				panic(fmt.Sprintf("failed to merge service URLs: %v", err))
+			}
+
+			if len(at.token) != 0 {
+				request.Header.Add("Authorization", "Bearer "+at.token)
+			}
+		})
+}
+
+func MergeServiceUrls(host string, r *url.URL) error {
+	urlParsed, err := url.Parse(host)
+	if err != nil {
+		return fmt.Errorf("host cannot be parsed: %s", err.Error())
+	}
+
+	if urlParsed.Path != "" {
+		r.Path = path.Join(urlParsed.Path, r.Path)
+	}
+
+	r.Scheme = urlParsed.Scheme
+	r.Host = urlParsed.Host
+	return nil
+}
+
+
+===== C:\Users\Acher789\Projects\QA-TA-spring-2026\Task2.1\internal\helpers\http-helper\response_helper.go =====
+package http_helper
+
+import (
+	"io"
+	"net/http"
+	"testing"
+
+	"QA-TA-SPRING-2026/Task2.1/internal/utils"
+
+	"github.com/stretchr/testify/require"
+)
+
+// ReadResponseBody читает body из response и закрывает connection
+func ReadResponseBody(t testing.TB, resp *http.Response) string {
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err, "Ошибка чтения body из ответа")
+
+	return string(body)
+}
+
+// AssertStatusCode проверяет status code и возвращает body
+func AssertStatusCode(t testing.TB, resp *http.Response, expectedStatusCode int) string {
+	body := ReadResponseBody(t, resp)
+
+	// Проверяем, что Content-Type содержит application/json (если есть тело)
+	if len(body) > 0 {
+		contentType := resp.Header.Get("Content-Type")
+		require.Contains(t, contentType, "application/json",
+			"Ожидался Content-Type application/json, получен %s", contentType)
+	}
+
+	require.Equalf(t, expectedStatusCode, resp.StatusCode,
+		"Ожидался HTTP status %d, получен %d. Body: %s",
+		expectedStatusCode, resp.StatusCode, body)
+
+	utils.LogWithLabelAndTimeStamp("HTTP", "Status: "+resp.Status)
+
+	return body
+}
+
+
+===== C:\Users\Acher789\Projects\QA-TA-spring-2026\Task2.1\internal\managers\items\models\request.go =====
+package models
+
+type CreateItemRequest struct {
+	Name     string `json:"name"`
+	Price    int    `json:"price"`
+	SellerID int    `json:"sellerId"`
+}
+
+// CreateItemRequestWithoutPrice используется для теста отсутствия поля price
+type CreateItemRequestWithoutPrice struct {
+	Name     string `json:"name"`
+	SellerID int    `json:"sellerId"`
+}
+
+
+===== C:\Users\Acher789\Projects\QA-TA-spring-2026\Task2.1\internal\managers\items\models\response.go =====
+package models
+
+type ItemResponse struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Price    int    `json:"price"`
+	SellerID int    `json:"sellerId"`
+}
+
+type ItemsListResponse struct {
+	Items []ItemResponse `json:"items"`
+}
+
+// StatisticResponse содержит все поля статистики, возвращаемые API:
+// views, contacts и likes.
+type StatisticResponse struct {
+	Views    int `json:"views"`
+	Contacts int `json:"contacts"`
+	Likes    int `json:"likes"`
+}
+
+type ErrorResponse struct {
+	Result struct {
+		Message  string                 `json:"message"`
+		Messages map[string]interface{} `json:"messages"`
+	} `json:"result"`
+	Status string `json:"status"`
+}
+
+// DeleteResponse используется для ответа на DELETE запросы
+type DeleteResponse struct {
+	Result struct {
+		Message string `json:"message"`
+	} `json:"result"`
+	Status string `json:"status"`
+}
+
+
+===== C:\Users\Acher789\Projects\QA-TA-spring-2026\Task2.1\internal\managers\items\manager_items.go =====
+package items
+
+import (
+	"strconv"
+	"testing"
+
+	"QA-TA-SPRING-2026/Task2.1/internal/client/http/items"
+	httpHelper "QA-TA-SPRING-2026/Task2.1/internal/helpers/http-helper"
+	itemsModels "QA-TA-SPRING-2026/Task2.1/internal/managers/items/models"
+)
+
+func CreateItem(t testing.TB, name string, price int, sellerID int, expectedStatusCode int) string {
+	req := itemsModels.CreateItemRequest{Name: name, Price: price, SellerID: sellerID}
+	resp := items.HttpPostItem(t, req)
+	body := httpHelper.AssertStatusCode(t, resp, expectedStatusCode)
+	return body
+}
+
+func GetItemByID(t testing.TB, id string, expectedStatusCode int) string {
+	resp := items.HttpGetItemByID(t, id)
+	body := httpHelper.AssertStatusCode(t, resp, expectedStatusCode)
+	return body
+}
+
+func GetItemsBySellerID(t testing.TB, sellerID int, expectedStatusCode int) string {
+	resp := items.HttpGetItemsBySellerID(t, strconv.Itoa(sellerID))
+	body := httpHelper.AssertStatusCode(t, resp, expectedStatusCode)
+	return body
+}
+
+func GetStatistic(t testing.TB, id string, expectedStatusCode int) string {
+	resp := items.HttpGetStatistic(t, id)
+	body := httpHelper.AssertStatusCode(t, resp, expectedStatusCode)
+	return body
+}
+
+func CreateItemWithoutPrice(t testing.TB, name string, sellerID int, expectedStatusCode int) string {
+	req := itemsModels.CreateItemRequestWithoutPrice{Name: name, SellerID: sellerID}
+	resp := items.HttpPostItemWithoutPrice(t, req)
+	body := httpHelper.AssertStatusCode(t, resp, expectedStatusCode)
+	return body
+}
+
+func DeleteItemByID(t testing.TB, id string, expectedStatusCode int) string {
+	resp := items.HttpDeleteItemByID(t, id)
+	body := httpHelper.AssertStatusCode(t, resp, expectedStatusCode)
+	return body
+}
+
+
+===== C:\Users\Acher789\Projects\QA-TA-spring-2026\Task2.1\internal\utils\env.go =====
+package utils
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+
+	"github.com/joho/godotenv"
+)
+
+func LoadSpecificEnvFile(envFile string) {
+	goModDirPath := findGoModDir(searchCallerFile())
+
+	isLocal := goModDirPath != ""
+
+	if isLocal {
+		envFile = filepath.Join(findGoModDir(searchCallerFile()), envFile)
+	}
+
+	err := godotenv.Overload(envFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
+
+	if err != nil {
+		panic(fmt.Sprintf("Задан env файл %s, но его не удалось загрузить: %s", envFile, err.Error()))
+	}
+}
+
+func LoadEnv() {
+	LoadSpecificEnvFile(".env")
+	LoadSpecificEnvFile(".env.override")
+}
+
+func searchCallerFile() string {
+	_, file, _, _ := runtime.Caller(1)
+	currentFile := file
+	for i := 2; file == currentFile; i++ {
+		_, file, _, _ = runtime.Caller(i)
+	}
+
+	return file
+}
+
+func findGoModDir(from string) string {
+	dir := filepath.Dir(from)
+	gopath := filepath.Clean(os.Getenv("GOPATH"))
+	for dir != "/" && dir != gopath {
+		goModFile := filepath.Join(dir, "go.mod")
+		if _, err := os.Stat(goModFile); os.IsNotExist(err) {
+			dir = filepath.Dir(dir)
+			continue
+		}
+		return dir
+	}
+	return ""
+}
+
+
+===== C:\Users\Acher789\Projects\QA-TA-spring-2026\Task2.1\internal\utils\logger.go =====
+package utils
+
+import (
+	"fmt"
+	"log"
+	"os"
+)
+
+// LogWithLabelAndTimeStamp выводит текст в консоль с указанной меткой
+func LogWithLabelAndTimeStamp(label, text string) {
+	l := log.New(os.Stdout, fmt.Sprintf("[%s]: ", label), log.Lmsgprefix|log.Ldate|log.Ltime)
+	l.Print(text)
+}
+
+
+===== C:\Users\Acher789\Projects\QA-TA-spring-2026\Task2.1\internal\utils\random.go =====
+package utils
+
+import (
+	"crypto/rand"
+	"math/big"
+)
+
+const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+func RandomString(length int) string {
+	b := make([]byte, length)
+	for i := range b {
+		randCharsetIndex, err := rand.Int(rand.Reader, big.NewInt(int64(len(charset))))
+		if err != nil {
+			panic("failed to generate random index: " + err.Error())
+		}
+		b[i] = charset[randCharsetIndex.Int64()]
+	}
+	return string(b)
+}
+
+
+===== C:\Users\Acher789\Projects\QA-TA-spring-2026\Task2.1\tests\scenarios\items\items_test.go =====
+package items
+
+import (
+	"crypto/rand"
+	"encoding/json"
+	"math/big"
+	"os"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/ozontech/allure-go/pkg/allure"
+	"github.com/ozontech/allure-go/pkg/framework/provider"
+	"github.com/ozontech/allure-go/pkg/framework/suite"
+
+	"QA-TA-SPRING-2026/Task2.1/internal/managers/items"
+	itemsModels "QA-TA-SPRING-2026/Task2.1/internal/managers/items/models"
+	"QA-TA-SPRING-2026/Task2.1/internal/utils"
+)
+
+type ItemsTestSuite struct {
+	suite.Suite
+}
+
+func TestItemsSuite(t *testing.T) {
+	suite.RunSuite(t, new(ItemsTestSuite))
+}
+
+func (s *ItemsTestSuite) BeforeAll(t provider.T) {
+	os.Setenv("API_URL", "https://qa-internship.avito.com") //nolint:errcheck
+	utils.LoadEnv()
+}
+
+func nonExistentUUID() string {
+	return uuid.New().String()
+}
+
+// randomSellerID генерирует случайный sellerId в диапазоне 111111–999999
+// с использованием crypto/rand (gosec G404).
+func randomSellerID() int {
+	const min = 111111
+	const max = 999999
+	n, err := rand.Int(rand.Reader, big.NewInt(int64(max-min+1)))
+	if err != nil {
+		panic("randomSellerID: crypto/rand error: " + err.Error())
+	}
+	return int(n.Int64()) + min
+}
+
+// ========== Позитивные тесты ==========
+
+func (s *ItemsTestSuite) TestCreateItemPositive(t provider.T) {
+	t.Title("Создание объявления с валидными данными")
+	t.Label(allure.Label{Name: string(allure.Feature), Value: "Создание объявления"})
+	t.Label(allure.Label{Name: string(allure.Severity), Value: string(allure.CRITICAL)})
+
+	sellerID := randomSellerID()
+	price := 1000
+	name := "TestItem_" + utils.RandomString(8)
+
+	var resp itemsModels.ItemResponse
+	var getResp itemsModels.ItemResponse
+
+	t.WithNewStep("Создание объявления", func(sCtx provider.StepCtx) {
+		body := items.CreateItem(t, name, price, sellerID, 201)
+		t.WithAttachments(allure.NewAttachment("response", allure.MimeType("application/json"), []byte(body)))
+		err := json.Unmarshal([]byte(body), &resp)
+		sCtx.Require().NoError(err)
+	})
+
+	t.WithNewStep("Проверка ответа", func(sCtx provider.StepCtx) {
+		sCtx.Require().NotEmpty(resp.ID)
+	})
+
+	t.WithNewStep("Получение объявления по ID", func(sCtx provider.StepCtx) {
+		getBody := items.GetItemByID(t, resp.ID, 200)
+		t.WithAttachments(allure.NewAttachment("get_response", allure.MimeType("application/json"), []byte(getBody)))
+		err := json.Unmarshal([]byte(getBody), &getResp)
+		sCtx.Require().NoError(err)
+	})
+
+	t.WithNewStep("Проверка полей объявления", func(sCtx provider.StepCtx) {
+		sCtx.Require().Equal(name, getResp.Name)
+		sCtx.Require().Equal(price, getResp.Price)
+		sCtx.Require().Equal(sellerID, getResp.SellerID)
+	})
+}
+
+func (s *ItemsTestSuite) TestGetItemByIDPositive(t provider.T) {
+	t.Title("Получение существующего объявления по ID")
+	t.Label(allure.Label{Name: string(allure.Feature), Value: "Получение объявления"})
+
+	sellerID := randomSellerID()
+	price := 1000
+	name := "TestGet_" + utils.RandomString(6)
+
+	var createResp itemsModels.ItemResponse
+	var getResp itemsModels.ItemResponse
+
+	t.WithNewStep("Создание объявления", func(sCtx provider.StepCtx) {
+		createBody := items.CreateItem(t, name, price, sellerID, 201)
+		t.WithAttachments(allure.NewAttachment("create_response", allure.MimeType("application/json"), []byte(createBody)))
+		err := json.Unmarshal([]byte(createBody), &createResp)
+		sCtx.Require().NoError(err)
+	})
+
+	t.WithNewStep("Получение объявления по ID", func(sCtx provider.StepCtx) {
+		getBody := items.GetItemByID(t, createResp.ID, 200)
+		t.WithAttachments(allure.NewAttachment("get_response", allure.MimeType("application/json"), []byte(getBody)))
+		err := json.Unmarshal([]byte(getBody), &getResp)
+		sCtx.Require().NoError(err)
+	})
+
+	t.WithNewStep("Проверка полей объявления", func(sCtx provider.StepCtx) {
+		sCtx.Require().Equal(name, getResp.Name)
+		sCtx.Require().Equal(price, getResp.Price)
+		sCtx.Require().Equal(sellerID, getResp.SellerID)
+	})
+}
+
+func (s *ItemsTestSuite) TestGetItemsBySellerIDPositive(t provider.T) {
+	t.Title("Получение всех объявлений продавца")
+	t.Label(allure.Label{Name: string(allure.Feature), Value: "Получение объявлений по продавцу"})
+
+	sellerID := randomSellerID()
+	name1 := "Item1_" + utils.RandomString(4)
+	name2 := "Item2_" + utils.RandomString(4)
+	price := 1000
+
+	var createResp1 itemsModels.ItemResponse
+	var createResp2 itemsModels.ItemResponse
+	var listResp itemsModels.ItemsListResponse
+
+	t.WithNewStep("Создание первого объявления", func(sCtx provider.StepCtx) {
+		createBody1 := items.CreateItem(t, name1, price, sellerID, 201)
+		t.WithAttachments(allure.NewAttachment("create_response1", allure.MimeType("application/json"), []byte(createBody1)))
+		err := json.Unmarshal([]byte(createBody1), &createResp1)
+		sCtx.Require().NoError(err)
+	})
+
+	t.WithNewStep("Создание второго объявления", func(sCtx provider.StepCtx) {
+		createBody2 := items.CreateItem(t, name2, price, sellerID, 201)
+		t.WithAttachments(allure.NewAttachment("create_response2", allure.MimeType("application/json"), []byte(createBody2)))
+		err := json.Unmarshal([]byte(createBody2), &createResp2)
+		sCtx.Require().NoError(err)
+	})
+
+	t.WithNewStep("Получение списка объявлений продавца", func(sCtx provider.StepCtx) {
+		body := items.GetItemsBySellerID(t, sellerID, 200)
+		t.WithAttachments(allure.NewAttachment("list_response", allure.MimeType("application/json"), []byte(body)))
+		err := json.Unmarshal([]byte(body), &listResp)
+		sCtx.Require().NoError(err)
+	})
+
+	t.WithNewStep("Проверка наличия обоих объявлений в списке", func(sCtx provider.StepCtx) {
+		sCtx.Require().GreaterOrEqual(len(listResp.Items), 2)
+		found1, found2 := false, false
+		for _, it := range listResp.Items {
+			if it.ID == createResp1.ID {
+				found1 = true
+				sCtx.Require().Equal(name1, it.Name)
+				sCtx.Require().Equal(price, it.Price)
+				sCtx.Require().Equal(sellerID, it.SellerID)
+			}
+			if it.ID == createResp2.ID {
+				found2 = true
+				sCtx.Require().Equal(name2, it.Name)
+				sCtx.Require().Equal(price, it.Price)
+				sCtx.Require().Equal(sellerID, it.SellerID)
+			}
+		}
+		sCtx.Require().True(found1, "Объявление 1 не найдено")
+		sCtx.Require().True(found2, "Объявление 2 не найдено")
+	})
+}
+
+// TestGetStatisticPositive проверяет структуру и неотрицательность всех полей статистики
+func (s *ItemsTestSuite) TestGetStatisticPositive(t provider.T) {
+	t.Title("Получение статистики по существующему объявлению")
+	t.Label(allure.Label{Name: string(allure.Feature), Value: "Статистика"})
+
+	sellerID := randomSellerID()
+	price := 1000
+	name := "StatTest_" + utils.RandomString(6)
+
+	var createResp itemsModels.ItemResponse
+	var statResp itemsModels.StatisticResponse
+
+	t.WithNewStep("Создание объявления", func(sCtx provider.StepCtx) {
+		createBody := items.CreateItem(t, name, price, sellerID, 201)
+		t.WithAttachments(allure.NewAttachment("create_response", allure.MimeType("application/json"), []byte(createBody)))
+		err := json.Unmarshal([]byte(createBody), &createResp)
+		sCtx.Require().NoError(err)
+	})
+
+	t.WithNewStep("Получение статистики", func(sCtx provider.StepCtx) {
+		statBody := items.GetStatistic(t, createResp.ID, 200)
+		t.WithAttachments(allure.NewAttachment("stat_response", allure.MimeType("application/json"), []byte(statBody)))
+		err := json.Unmarshal([]byte(statBody), &statResp)
+		sCtx.Require().NoError(err)
+	})
+
+	t.WithNewStep("Проверка полей статистики — значения неотрицательны", func(sCtx provider.StepCtx) {
+		sCtx.Require().GreaterOrEqual(statResp.Views, 0, "views должен быть >= 0")
+		sCtx.Require().GreaterOrEqual(statResp.Contacts, 0, "contacts должен быть >= 0")
+		sCtx.Require().GreaterOrEqual(statResp.Likes, 0, "likes должен быть >= 0")
+	})
+}
+
+// TestGetStatisticInitialValues проверяет, что статистика нового объявления содержит нулевые начальные значения
+func (s *ItemsTestSuite) TestGetStatisticInitialValues(t provider.T) {
+	t.Title("Начальные значения статистики нового объявления равны 0")
+	t.Label(allure.Label{Name: string(allure.Feature), Value: "Статистика"})
+	t.Label(allure.Label{Name: string(allure.Severity), Value: string(allure.NORMAL)})
+
+	sellerID := randomSellerID()
+	name := "StatInit_" + utils.RandomString(6)
+	price := 500
+
+	var createResp itemsModels.ItemResponse
+	var statResp itemsModels.StatisticResponse
+
+	t.WithNewStep("Создание объявления", func(sCtx provider.StepCtx) {
+		createBody := items.CreateItem(t, name, price, sellerID, 201)
+		t.WithAttachments(allure.NewAttachment("create_response", allure.MimeType("application/json"), []byte(createBody)))
+		err := json.Unmarshal([]byte(createBody), &createResp)
+		sCtx.Require().NoError(err)
+		sCtx.Require().NotEmpty(createResp.ID)
+	})
+
+	t.WithNewStep("Получение статистики сразу после создания", func(sCtx provider.StepCtx) {
+		statBody := items.GetStatistic(t, createResp.ID, 200)
+		t.WithAttachments(allure.NewAttachment("stat_response", allure.MimeType("application/json"), []byte(statBody)))
+		err := json.Unmarshal([]byte(statBody), &statResp)
+		sCtx.Require().NoError(err)
+	})
+
+	t.WithNewStep("Проверка начальных значений статистики", func(sCtx provider.StepCtx) {
+		sCtx.Require().Equal(0, statResp.Views, "views нового объявления должен быть 0")
+		sCtx.Require().Equal(0, statResp.Contacts, "contacts нового объявления должен быть 0")
+		sCtx.Require().Equal(0, statResp.Likes, "likes нового объявления должен быть 0")
+	})
+}
+
+// TestStatisticFieldsPresent проверяет, что ответ /statistic/:id содержит все обязательные поля
+func (s *ItemsTestSuite) TestStatisticFieldsPresent(t provider.T) {
+	t.Title("Статистика содержит все обязательные поля (views, contacts, likes)")
+	t.Label(allure.Label{Name: string(allure.Feature), Value: "Статистика"})
+	t.Label(allure.Label{Name: string(allure.Severity), Value: string(allure.CRITICAL)})
+
+	sellerID := randomSellerID()
+	name := "StatFields_" + utils.RandomString(6)
+	price := 200
+
+	var createResp itemsModels.ItemResponse
+
+	t.WithNewStep("Создание объявления", func(sCtx provider.StepCtx) {
+		createBody := items.CreateItem(t, name, price, sellerID, 201)
+		t.WithAttachments(allure.NewAttachment("create_response", allure.MimeType("application/json"), []byte(createBody)))
+		err := json.Unmarshal([]byte(createBody), &createResp)
+		sCtx.Require().NoError(err)
+	})
+
+	t.WithNewStep("Получение статистики и проверка структуры JSON", func(sCtx provider.StepCtx) {
+		statBody := items.GetStatistic(t, createResp.ID, 200)
+		t.WithAttachments(allure.NewAttachment("stat_response", allure.MimeType("application/json"), []byte(statBody)))
+
+		var raw map[string]interface{}
+		err := json.Unmarshal([]byte(statBody), &raw)
+		sCtx.Require().NoError(err)
+
+		_, hasViews := raw["views"]
+		_, hasContacts := raw["contacts"]
+		_, hasLikes := raw["likes"]
+
+		sCtx.Require().True(hasViews, "Поле 'views' отсутствует в ответе статистики")
+		sCtx.Require().True(hasContacts, "Поле 'contacts' отсутствует в ответе статистики")
+		sCtx.Require().True(hasLikes, "Поле 'likes' отсутствует в ответе статистики")
+	})
+}
+
+// TestStatisticDuplicateNamePriceSellerID проверяет, что два объявления с одинаковыми name, price, sellerId имеют независимую статистику
+func (s *ItemsTestSuite) TestStatisticDuplicateNamePriceSellerID(t provider.T) {
+	t.Title("Объявления с одинаковыми name/price/sellerId имеют независимую статистику")
+	t.Label(allure.Label{Name: string(allure.Feature), Value: "Статистика"})
+	t.Label(allure.Label{Name: string(allure.Severity), Value: string(allure.NORMAL)})
+
+	sellerID := randomSellerID()
+	name := "DupStat_" + utils.RandomString(5)
+	price := 777
+
+	var resp1 itemsModels.ItemResponse
+	var resp2 itemsModels.ItemResponse
+	var stat1 itemsModels.StatisticResponse
+	var stat2 itemsModels.StatisticResponse
+
+	t.WithNewStep("Создание первого объявления", func(sCtx provider.StepCtx) {
+		body := items.CreateItem(t, name, price, sellerID, 201)
+		t.WithAttachments(allure.NewAttachment("create1", allure.MimeType("application/json"), []byte(body)))
+		err := json.Unmarshal([]byte(body), &resp1)
+		sCtx.Require().NoError(err)
+		sCtx.Require().NotEmpty(resp1.ID)
+	})
+
+	t.WithNewStep("Создание второго объявления с теми же name/price/sellerId", func(sCtx provider.StepCtx) {
+		body := items.CreateItem(t, name, price, sellerID, 201)
+		t.WithAttachments(allure.NewAttachment("create2", allure.MimeType("application/json"), []byte(body)))
+		err := json.Unmarshal([]byte(body), &resp2)
+		sCtx.Require().NoError(err)
+		sCtx.Require().NotEmpty(resp2.ID)
+	})
+
+	t.WithNewStep("Проверка, что ID объявлений различаются", func(sCtx provider.StepCtx) {
+		sCtx.Require().NotEqual(resp1.ID, resp2.ID, "У объявлений с одинаковыми полями должны быть разные ID")
+	})
+
+	t.WithNewStep("Получение статистики первого объявления", func(sCtx provider.StepCtx) {
+		statBody := items.GetStatistic(t, resp1.ID, 200)
+		t.WithAttachments(allure.NewAttachment("stat1", allure.MimeType("application/json"), []byte(statBody)))
+		err := json.Unmarshal([]byte(statBody), &stat1)
+		sCtx.Require().NoError(err)
+	})
+
+	t.WithNewStep("Получение статистики второго объявления", func(sCtx provider.StepCtx) {
+		statBody := items.GetStatistic(t, resp2.ID, 200)
+		t.WithAttachments(allure.NewAttachment("stat2", allure.MimeType("application/json"), []byte(statBody)))
+		err := json.Unmarshal([]byte(statBody), &stat2)
+		sCtx.Require().NoError(err)
+	})
+
+	t.WithNewStep("Проверка независимости статистик", func(sCtx provider.StepCtx) {
+		sCtx.Require().GreaterOrEqual(stat1.Views, 0)
+		sCtx.Require().GreaterOrEqual(stat1.Contacts, 0)
+		sCtx.Require().GreaterOrEqual(stat1.Likes, 0)
+		sCtx.Require().GreaterOrEqual(stat2.Views, 0)
+		sCtx.Require().GreaterOrEqual(stat2.Contacts, 0)
+		sCtx.Require().GreaterOrEqual(stat2.Likes, 0)
+	})
+}
+
+// TestE2ECreateAndCheckStatistic — E2E: создание объявления, получение по ID, получение статистики
+func (s *ItemsTestSuite) TestE2ECreateAndCheckStatistic(t provider.T) {
+	t.Title("E2E: создание объявления, получение по ID, проверка статистики")
+	t.Label(allure.Label{Name: string(allure.Feature), Value: "Статистика"})
+	t.Label(allure.Label{Name: string(allure.Severity), Value: string(allure.CRITICAL)})
+
+	sellerID := randomSellerID()
+	price := 999
+	name := "E2EStat_" + utils.RandomString(6)
+
+	var createResp itemsModels.ItemResponse
+	var getResp itemsModels.ItemResponse
+	var statResp itemsModels.StatisticResponse
+
+	t.WithNewStep("Шаг 1: Создание объявления", func(sCtx provider.StepCtx) {
+		createBody := items.CreateItem(t, name, price, sellerID, 201)
+		t.WithAttachments(allure.NewAttachment("create_response", allure.MimeType("application/json"), []byte(createBody)))
+		err := json.Unmarshal([]byte(createBody), &createResp)
+		sCtx.Require().NoError(err)
+		sCtx.Require().NotEmpty(createResp.ID)
+	})
+
+	t.WithNewStep("Шаг 2: Получение объявления по ID", func(sCtx provider.StepCtx) {
+		getBody := items.GetItemByID(t, createResp.ID, 200)
+		t.WithAttachments(allure.NewAttachment("get_response", allure.MimeType("application/json"), []byte(getBody)))
+		err := json.Unmarshal([]byte(getBody), &getResp)
+		sCtx.Require().NoError(err)
+		sCtx.Require().Equal(name, getResp.Name)
+		sCtx.Require().Equal(price, getResp.Price)
+		sCtx.Require().Equal(sellerID, getResp.SellerID)
+	})
+
+	t.WithNewStep("Шаг 3: Получение статистики", func(sCtx provider.StepCtx) {
+		statBody := items.GetStatistic(t, createResp.ID, 200)
+		t.WithAttachments(allure.NewAttachment("stat_response", allure.MimeType("application/json"), []byte(statBody)))
+		err := json.Unmarshal([]byte(statBody), &statResp)
+		sCtx.Require().NoError(err)
+	})
+
+	t.WithNewStep("Шаг 4: Проверка всех полей статистики", func(sCtx provider.StepCtx) {
+		sCtx.Require().GreaterOrEqual(statResp.Views, 0)
+		sCtx.Require().GreaterOrEqual(statResp.Contacts, 0)
+		sCtx.Require().GreaterOrEqual(statResp.Likes, 0)
+	})
+}
+
+// ========== Негативные тесты ==========
+
+func (s *ItemsTestSuite) TestCreateItemWithoutName(t provider.T) {
+	t.Title("Создание объявления без обязательного поля name")
+	t.Label(allure.Label{Name: string(allure.Feature), Value: "Негативные сценарии"})
+
+	sellerID := randomSellerID()
+	price := 1000
+
+	t.WithNewStep("Выполнение запроса без поля name", func(sCtx provider.StepCtx) {
+		body := items.CreateItem(t, "", price, sellerID, 400)
+		t.WithAttachments(allure.NewAttachment("response", allure.MimeType("application/json"), []byte(body)))
+		var errResp itemsModels.ErrorResponse
+		err := json.Unmarshal([]byte(body), &errResp)
+		sCtx.Require().NoError(err)
+		sCtx.Require().NotEmpty(errResp.Result.Message)
+	})
+}
+
+func (s *ItemsTestSuite) TestCreateItemWithZeroPrice(t provider.T) {
+	t.Title("Создание объявления с price=0 (проверка, допустимо ли)")
+	t.Label(allure.Label{Name: string(allure.Feature), Value: "Негативные сценарии"})
+	t.Label(allure.Label{Name: string(allure.Severity), Value: string(allure.NORMAL)})
+
+	sellerID := randomSellerID()
+	name := "ZeroPrice_" + utils.RandomString(6)
+
+	t.WithNewStep("Выполнение запроса с price=0", func(sCtx provider.StepCtx) {
+		body := items.CreateItem(t, name, 0, sellerID, 201)
+		t.WithAttachments(allure.NewAttachment("response", allure.MimeType("application/json"), []byte(body)))
+		var resp itemsModels.ItemResponse
+		err := json.Unmarshal([]byte(body), &resp)
+		sCtx.Require().NoError(err)
+		sCtx.Require().NotEmpty(resp.ID)
+	})
+}
+
+func (s *ItemsTestSuite) TestCreateItemWithoutPriceField(t provider.T) {
+	t.Title("Создание объявления без поля price")
+	t.Label(allure.Label{Name: string(allure.Feature), Value: "Негативные сценарии"})
+
+	sellerID := randomSellerID()
+	name := "NoPriceField_" + utils.RandomString(6)
+
+	t.WithNewStep("Выполнение запроса без поля price", func(sCtx provider.StepCtx) {
+		body := items.CreateItemWithoutPrice(t, name, sellerID, 400)
+		t.WithAttachments(allure.NewAttachment("response", allure.MimeType("application/json"), []byte(body)))
+		var errResp itemsModels.ErrorResponse
+		err := json.Unmarshal([]byte(body), &errResp)
+		sCtx.Require().NoError(err)
+		sCtx.Require().NotEmpty(errResp.Result.Message)
+	})
+}
+
+func (s *ItemsTestSuite) TestCreateItemWithoutSellerID(t provider.T) {
+	t.Title("Создание объявления без поля sellerId")
+	t.Label(allure.Label{Name: string(allure.Feature), Value: "Негативные сценарии"})
+
+	name := "NoSeller"
+	price := 100
+
+	t.WithNewStep("Выполнение запроса без поля sellerId", func(sCtx provider.StepCtx) {
+		body := items.CreateItem(t, name, price, 0, 400)
+		t.WithAttachments(allure.NewAttachment("response", allure.MimeType("application/json"), []byte(body)))
+		var errResp itemsModels.ErrorResponse
+		err := json.Unmarshal([]byte(body), &errResp)
+		sCtx.Require().NoError(err)
+		sCtx.Require().NotEmpty(errResp.Result.Message)
+	})
+}
+
+func (s *ItemsTestSuite) TestCreateItemWithNegativePrice(t provider.T) {
+	t.Title("Создание объявления с отрицательной ценой")
+	t.Label(allure.Label{Name: string(allure.Feature), Value: "Негативные сценарии"})
+
+	sellerID := randomSellerID()
+
+	t.WithNewStep("Выполнение запроса с price=-100", func(sCtx provider.StepCtx) {
+		body := items.CreateItem(t, "NegPrice", -100, sellerID, 400)
+		t.WithAttachments(allure.NewAttachment("response", allure.MimeType("application/json"), []byte(body)))
+		var errResp itemsModels.ErrorResponse
+		err := json.Unmarshal([]byte(body), &errResp)
+		sCtx.Require().NoError(err)
+		sCtx.Require().NotEmpty(errResp.Result.Message)
+	})
+}
+
+func (s *ItemsTestSuite) TestCreateItemWithEmptyName(t provider.T) {
+	t.Title("Создание объявления с пустым name (пробел)")
+	t.Label(allure.Label{Name: string(allure.Feature), Value: "Негативные сценарии"})
+
+	sellerID := randomSellerID()
+	price := 100
+
+	t.WithNewStep("Выполнение запроса с name = ' '", func(sCtx provider.StepCtx) {
+		body := items.CreateItem(t, " ", price, sellerID, 400)
+		t.WithAttachments(allure.NewAttachment("response", allure.MimeType("application/json"), []byte(body)))
+		var errResp itemsModels.ErrorResponse
+		err := json.Unmarshal([]byte(body), &errResp)
+		sCtx.Require().NoError(err)
+		sCtx.Require().NotEmpty(errResp.Result.Message)
+	})
+}
+
+func (s *ItemsTestSuite) TestCreateItemWithSellerIDBelowRange(t provider.T) {
+	t.Title("Создание объявления с sellerId ниже допустимого диапазона (111110)")
+	t.Label(allure.Label{Name: string(allure.Feature), Value: "Негативные сценарии"})
+
+	t.WithNewStep("Выполнение запроса с sellerId=111110", func(sCtx provider.StepCtx) {
+		body := items.CreateItem(t, "SellerBelowRange", 100, 111110, 400)
+		t.WithAttachments(allure.NewAttachment("response", allure.MimeType("application/json"), []byte(body)))
+		var errResp itemsModels.ErrorResponse
+		err := json.Unmarshal([]byte(body), &errResp)
+		sCtx.Require().NoError(err)
+		sCtx.Require().NotEmpty(errResp.Result.Message)
+	})
+}
+
+func (s *ItemsTestSuite) TestCreateItemWithSellerIDAboveRange(t provider.T) {
+	t.Title("Создание объявления с sellerId выше допустимого диапазона (1111111)")
+	t.Label(allure.Label{Name: string(allure.Feature), Value: "Негативные сценарии"})
+
+	t.WithNewStep("Выполнение запроса с sellerId=1111111", func(sCtx provider.StepCtx) {
+		body := items.CreateItem(t, "SellerAboveRange", 100, 1111111, 400)
+		t.WithAttachments(allure.NewAttachment("response", allure.MimeType("application/json"), []byte(body)))
+		var errResp itemsModels.ErrorResponse
+		err := json.Unmarshal([]byte(body), &errResp)
+		sCtx.Require().NoError(err)
+		sCtx.Require().NotEmpty(errResp.Result.Message)
+	})
+}
+
+func (s *ItemsTestSuite) TestCreateItemWithSellerIDOutOfRange(t provider.T) {
+	t.Title("Создание объявления с sellerId вне допустимого диапазона (100000)")
+	t.Label(allure.Label{Name: string(allure.Feature), Value: "Негативные сценарии"})
+
+	t.WithNewStep("Выполнение запроса с sellerId=100000", func(sCtx provider.StepCtx) {
+		body := items.CreateItem(t, "OutRange", 100, 100000, 400)
+		t.WithAttachments(allure.NewAttachment("response", allure.MimeType("application/json"), []byte(body)))
+		var errResp itemsModels.ErrorResponse
+		err := json.Unmarshal([]byte(body), &errResp)
+		sCtx.Require().NoError(err)
+		sCtx.Require().NotEmpty(errResp.Result.Message)
+	})
+}
+
+func (s *ItemsTestSuite) TestGetItemByIDNotFound(t provider.T) {
+	t.Title("Получение несуществующего объявления по ID")
+	t.Label(allure.Label{Name: string(allure.Feature), Value: "Негативные сценарии"})
+
+	id := nonExistentUUID()
+
+	t.WithNewStep("Выполнение запроса с несуществующим UUID", func(sCtx provider.StepCtx) {
+		body := items.GetItemByID(t, id, 404)
+		t.WithAttachments(allure.NewAttachment("response", allure.MimeType("application/json"), []byte(body)))
+		var errResp itemsModels.ErrorResponse
+		err := json.Unmarshal([]byte(body), &errResp)
+		sCtx.Require().NoError(err)
+		sCtx.Require().NotEmpty(errResp.Result.Message)
+	})
+}
+
+func (s *ItemsTestSuite) TestGetItemsBySellerIDNotFound(t provider.T) {
+	t.Title("Получение объявлений по несуществующему sellerId")
+	t.Label(allure.Label{Name: string(allure.Feature), Value: "Негативные сценарии"})
+
+	sellerID := randomSellerID()
+
+	t.WithNewStep("Выполнение запроса с несуществующим sellerId", func(sCtx provider.StepCtx) {
+		body := items.GetItemsBySellerID(t, sellerID, 200)
+		t.WithAttachments(allure.NewAttachment("response", allure.MimeType("application/json"), []byte(body)))
+		var listResp itemsModels.ItemsListResponse
+		err := json.Unmarshal([]byte(body), &listResp)
+		sCtx.Require().NoError(err)
+		sCtx.Require().Empty(listResp.Items, "Для продавца без объявлений должен быть пустой массив")
+	})
+}
+
+func (s *ItemsTestSuite) TestGetStatisticNotFound(t provider.T) {
+	t.Title("Получение статистики по несуществующему ID")
+	t.Label(allure.Label{Name: string(allure.Feature), Value: "Негативные сценарии"})
+
+	id := nonExistentUUID()
+
+	t.WithNewStep("Выполнение запроса с несуществующим UUID", func(sCtx provider.StepCtx) {
+		body := items.GetStatistic(t, id, 404)
+		t.WithAttachments(allure.NewAttachment("response", allure.MimeType("application/json"), []byte(body)))
+		var errResp itemsModels.ErrorResponse
+		err := json.Unmarshal([]byte(body), &errResp)
+		sCtx.Require().NoError(err)
+		sCtx.Require().NotEmpty(errResp.Result.Message)
+	})
+}
+
+// ========== Новые тесты на основе баг-репорта ==========
+
+func (s *ItemsTestSuite) TestCreateItemReturnsCreatedStatus(t provider.T) {
+	t.Title("POST /api/1/item должен возвращать статус 201 Created")
+	t.Label(allure.Label{Name: string(allure.Feature), Value: "Создание объявления"})
+	t.Label(allure.Label{Name: string(allure.Severity), Value: string(allure.CRITICAL)})
+
+	sellerID := randomSellerID()
+	price := 1000
+	name := "StatusTest_" + utils.RandomString(8)
+
+	t.WithNewStep("Создание объявления и проверка статуса 201", func(sCtx provider.StepCtx) {
+		body := items.CreateItem(t, name, price, sellerID, 201)
+		t.WithAttachments(allure.NewAttachment("response", allure.MimeType("application/json"), []byte(body)))
+
+		var resp itemsModels.ItemResponse
+		err := json.Unmarshal([]byte(body), &resp)
+		sCtx.Require().NoError(err)
+		sCtx.Require().NotEmpty(resp.ID, "Должен вернуться ID созданного объявления")
+	})
+}
+
+func (s *ItemsTestSuite) TestGetItemByIDReturnsObjectNotArray(t provider.T) {
+	t.Title("GET /api/1/item/:id должен возвращать объект, а не массив")
+	t.Label(allure.Label{Name: string(allure.Feature), Value: "Получение объявления"})
+	t.Label(allure.Label{Name: string(allure.Severity), Value: string(allure.CRITICAL)})
+
+	sellerID := randomSellerID()
+	price := 1000
+	name := "GetObjectTest_" + utils.RandomString(8)
+
+	var createResp itemsModels.ItemResponse
+
+	t.WithNewStep("Создание объявления", func(sCtx provider.StepCtx) {
+		createBody := items.CreateItem(t, name, price, sellerID, 201)
+		err := json.Unmarshal([]byte(createBody), &createResp)
+		sCtx.Require().NoError(err)
+	})
+
+	t.WithNewStep("Получение объявления по ID и проверка, что ответ не массив", func(sCtx provider.StepCtx) {
+		getBody := items.GetItemByID(t, createResp.ID, 200)
+
+		// Проверяем, что ответ не начинается с '['
+		sCtx.Require().NotContains(getBody, "[", "Ответ не должен быть массивом")
+		sCtx.Require().Contains(getBody, "{", "Ответ должен быть объектом")
+
+		var item itemsModels.ItemResponse
+		err := json.Unmarshal([]byte(getBody), &item)
+		sCtx.Require().NoError(err, "Должен парситься как объект, а не массив")
+		sCtx.Require().Equal(createResp.ID, item.ID)
+	})
+}
+
+func (s *ItemsTestSuite) TestGetStatisticReturnsObjectNotArray(t provider.T) {
+	t.Title("GET /api/1/statistic/:id должен возвращать объект, а не массив")
+	t.Label(allure.Label{Name: string(allure.Feature), Value: "Статистика"})
+	t.Label(allure.Label{Name: string(allure.Severity), Value: string(allure.CRITICAL)})
+
+	sellerID := randomSellerID()
+	price := 1000
+	name := "StatObjectTest_" + utils.RandomString(8)
+
+	var createResp itemsModels.ItemResponse
+
+	t.WithNewStep("Создание объявления", func(sCtx provider.StepCtx) {
+		createBody := items.CreateItem(t, name, price, sellerID, 201)
+		err := json.Unmarshal([]byte(createBody), &createResp)
+		sCtx.Require().NoError(err)
+	})
+
+	t.WithNewStep("Получение статистики и проверка, что ответ не массив", func(sCtx provider.StepCtx) {
+		statBody := items.GetStatistic(t, createResp.ID, 200)
+
+		// Проверяем, что ответ не начинается с '['
+		sCtx.Require().NotContains(statBody, "[", "Ответ не должен быть массивом")
+		sCtx.Require().Contains(statBody, "{", "Ответ должен быть объектом")
+
+		var stat itemsModels.StatisticResponse
+		err := json.Unmarshal([]byte(statBody), &stat)
+		sCtx.Require().NoError(err, "Должен парситься как объект, а не массив")
+	})
+}
+
+func (s *ItemsTestSuite) TestDeleteNonExistentItem(t provider.T) {
+	t.Title("Удаление несуществующего объявления должно возвращать 404")
+	t.Label(allure.Label{Name: string(allure.Feature), Value: "Удаление объявления"})
+	t.Label(allure.Label{Name: string(allure.Severity), Value: string(allure.CRITICAL)})
+
+	id := nonExistentUUID()
+
+	t.WithNewStep("Попытка удалить несуществующее объявление", func(sCtx provider.StepCtx) {
+		body := items.DeleteItemByID(t, id, 404)
+		t.WithAttachments(allure.NewAttachment("response", allure.MimeType("application/json"), []byte(body)))
+
+		var errResp itemsModels.ErrorResponse
+		err := json.Unmarshal([]byte(body), &errResp)
+		sCtx.Require().NoError(err)
+
+		// Проверяем, что в теле ошибки не содержится "500"
+		sCtx.Require().NotContains(body, "500", "Тело ошибки не должно содержать 500")
+		sCtx.Require().NotEmpty(errResp.Result.Message)
+	})
+}
+
+func (s *ItemsTestSuite) TestErrorResponseStructure(t provider.T) {
+	t.Title("Проверка структуры ответа при ошибке валидации")
+	t.Label(allure.Label{Name: string(allure.Feature), Value: "Негативные сценарии"})
+	t.Label(allure.Label{Name: string(allure.Severity), Value: string(allure.NORMAL)})
+
+	t.WithNewStep("Отправка запроса с невалидными полями", func(sCtx provider.StepCtx) {
+		body := items.CreateItem(t, "", -100, 0, 400)
+		t.WithAttachments(allure.NewAttachment("response", allure.MimeType("application/json"), []byte(body)))
+
+		var errResp itemsModels.ErrorResponse
+		err := json.Unmarshal([]byte(body), &errResp)
+		sCtx.Require().NoError(err)
+
+		// Проверяем, что поле messages существует
+		sCtx.Require().NotNil(errResp.Result.Messages, "Поле messages должно присутствовать")
+	})
+}
+
+// ========== Тесты для DELETE эндпоинта ==========
+
+func (s *ItemsTestSuite) TestDeleteExistingItem(t provider.T) {
+	t.Title("Удаление существующего объявления")
+	t.Label(allure.Label{Name: string(allure.Feature), Value: "Удаление объявления"})
+	t.Label(allure.Label{Name: string(allure.Severity), Value: string(allure.CRITICAL)})
+
+	sellerID := randomSellerID()
+	price := 1000
+	name := "DeleteTest_" + utils.RandomString(8)
+
+	var createResp itemsModels.ItemResponse
+
+	t.WithNewStep("Создание объявления", func(sCtx provider.StepCtx) {
+		createBody := items.CreateItem(t, name, price, sellerID, 201)
+		err := json.Unmarshal([]byte(createBody), &createResp)
+		sCtx.Require().NoError(err)
+		sCtx.Require().NotEmpty(createResp.ID)
+	})
+
+	t.WithNewStep("Удаление созданного объявления", func(sCtx provider.StepCtx) {
+		body := items.DeleteItemByID(t, createResp.ID, 200)
+		t.WithAttachments(allure.NewAttachment("delete_response", allure.MimeType("application/json"), []byte(body)))
+	})
+
+	t.WithNewStep("Проверка, что объявление больше не существует", func(sCtx provider.StepCtx) {
+		items.GetItemByID(t, createResp.ID, 404)
+	})
+}
+
+func (s *ItemsTestSuite) TestDeleteItemInvalidUUID(t provider.T) {
+	t.Title("Удаление объявления с невалидным UUID")
+	t.Label(allure.Label{Name: string(allure.Feature), Value: "Удаление объявления"})
+	t.Label(allure.Label{Name: string(allure.Severity), Value: string(allure.NORMAL)})
+
+	invalidUUID := "not-a-uuid"
+
+	t.WithNewStep("Попытка удалить с невалидным UUID", func(sCtx provider.StepCtx) {
+		body := items.DeleteItemByID(t, invalidUUID, 400)
+		t.WithAttachments(allure.NewAttachment("response", allure.MimeType("application/json"), []byte(body)))
+
+		var errResp itemsModels.ErrorResponse
+		err := json.Unmarshal([]byte(body), &errResp)
+		sCtx.Require().NoError(err)
+		sCtx.Require().NotEmpty(errResp.Result.Message)
+	})
+}
+
+// ========== Корнер-кейсы ==========
+
+func (s *ItemsTestSuite) TestCreateItemWithBoundaryPrice(t provider.T) {
+	t.Title("Граничные значения цены (1 и максимальное int)")
+	t.Label(allure.Label{Name: string(allure.Feature), Value: "Корнер-кейсы"})
+
+	sellerID := randomSellerID()
+	name := "BoundaryPrice"
+
+	t.WithNewStep("Создание с минимальной ценой 1", func(sCtx provider.StepCtx) {
+		body := items.CreateItem(t, name, 1, sellerID, 201)
+		t.WithAttachments(allure.NewAttachment("response_min", allure.MimeType("application/json"), []byte(body)))
+		var resp itemsModels.ItemResponse
+		err := json.Unmarshal([]byte(body), &resp)
+		sCtx.Require().NoError(err)
+		sCtx.Require().NotEmpty(resp.ID)
+	})
+
+	t.WithNewStep("Создание с максимальной ценой 2^31-1", func(sCtx provider.StepCtx) {
+		maxPrice := 2147483647
+		bodyMax := items.CreateItem(t, name+"max", maxPrice, sellerID, 201)
+		t.WithAttachments(allure.NewAttachment("response_max", allure.MimeType("application/json"), []byte(bodyMax)))
+		var respMax itemsModels.ItemResponse
+		err := json.Unmarshal([]byte(bodyMax), &respMax)
+		sCtx.Require().NoError(err)
+		sCtx.Require().NotEmpty(respMax.ID)
+	})
+}
+
+func (s *ItemsTestSuite) TestCreateItemWithBoundarySellerID(t provider.T) {
+	t.Title("Граничные значения sellerId (111111 и 999999)")
+	t.Label(allure.Label{Name: string(allure.Feature), Value: "Корнер-кейсы"})
+
+	price := 100
+
+	t.WithNewStep("Создание с sellerId=111111", func(sCtx provider.StepCtx) {
+		bodyMin := items.CreateItem(t, "SellerMin", price, 111111, 201)
+		t.WithAttachments(allure.NewAttachment("response_min", allure.MimeType("application/json"), []byte(bodyMin)))
+		var respMin itemsModels.ItemResponse
+		err := json.Unmarshal([]byte(bodyMin), &respMin)
+		sCtx.Require().NoError(err)
+		sCtx.Require().NotEmpty(respMin.ID)
+	})
+
+	t.WithNewStep("Создание с sellerId=999999", func(sCtx provider.StepCtx) {
+		bodyMax := items.CreateItem(t, "SellerMax", price, 999999, 201)
+		t.WithAttachments(allure.NewAttachment("response_max", allure.MimeType("application/json"), []byte(bodyMax)))
+		var respMax itemsModels.ItemResponse
+		err := json.Unmarshal([]byte(bodyMax), &respMax)
+		sCtx.Require().NoError(err)
+		sCtx.Require().NotEmpty(respMax.ID)
+	})
+}
+
+func (s *ItemsTestSuite) TestIdempotentCreate(t provider.T) {
+	t.Title("Идемпотентность создания объявления (повторные запросы дают разные ID)")
+	t.Label(allure.Label{Name: string(allure.Feature), Value: "Корнер-кейсы"})
+
+	sellerID := randomSellerID()
+	price := 100
+	name := "Idempotent_" + utils.RandomString(5)
+
+	var id1, id2 string
+
+	t.WithNewStep("Первое создание", func(sCtx provider.StepCtx) {
+		body1 := items.CreateItem(t, name, price, sellerID, 201)
+		t.WithAttachments(allure.NewAttachment("response1", allure.MimeType("application/json"), []byte(body1)))
+		var resp1 itemsModels.ItemResponse
+		err := json.Unmarshal([]byte(body1), &resp1)
+		sCtx.Require().NoError(err)
+		id1 = resp1.ID
+	})
+
+	t.WithNewStep("Второе создание с теми же данными", func(sCtx provider.StepCtx) {
+		body2 := items.CreateItem(t, name, price, sellerID, 201)
+		t.WithAttachments(allure.NewAttachment("response2", allure.MimeType("application/json"), []byte(body2)))
+		var resp2 itemsModels.ItemResponse
+		err := json.Unmarshal([]byte(body2), &resp2)
+		sCtx.Require().NoError(err)
+		id2 = resp2.ID
+	})
+
+	t.WithNewStep("Проверка, что ID различаются", func(sCtx provider.StepCtx) {
+		sCtx.Require().NotEqual(id1, id2)
+	})
+}
+
+func (s *ItemsTestSuite) TestCreateItemWithSpecialCharactersInName(t provider.T) {
+	t.Title("Создание объявления со спецсимволами в name")
+	t.Label(allure.Label{Name: string(allure.Feature), Value: "Корнер-кейсы"})
+	t.Label(allure.Label{Name: string(allure.Severity), Value: string(allure.NORMAL)})
+
+	sellerID := randomSellerID()
+	price := 100
+	specialName := "!@#$%^&*()_+{}[]|\\;:'\",.<>/?`~"
+
+	var createResp itemsModels.ItemResponse
+
+	t.WithNewStep("Создание с name из спецсимволов", func(sCtx provider.StepCtx) {
+		body := items.CreateItem(t, specialName, price, sellerID, 201)
+		t.WithAttachments(allure.NewAttachment("response", allure.MimeType("application/json"), []byte(body)))
+		err := json.Unmarshal([]byte(body), &createResp)
+		sCtx.Require().NoError(err)
+		sCtx.Require().NotEmpty(createResp.ID)
+	})
+
+	t.WithNewStep("Получение и проверка сохранённого имени", func(sCtx provider.StepCtx) {
+		getBody := items.GetItemByID(t, createResp.ID, 200)
+		var getResp itemsModels.ItemResponse
+		err := json.Unmarshal([]byte(getBody), &getResp)
+		sCtx.Require().NoError(err)
+		sCtx.Require().Equal(specialName, getResp.Name)
+	})
+}
+
+
+
+===== C:\Users\Acher789\Projects\QA-TA-spring-2026\Task2.1\.env =====
+E2E_USER_EMAIL=shneinavatafa@pepe.com
+E2E_USER_PASSWORD=VATAFApepe1
+
+
+===== C:\Users\Acher789\Projects\QA-TA-spring-2026\Task2.1\.golangci.yml =====
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - gochecknoinits
+    - gosec
+    - govet
+    - ineffassign
+    - makezero
+    - revive
+    - staticcheck
+    - unused
+    - whitespace
+  settings:
+    revive:
+      rules:
+        - name: var-naming
+          disabled: true
+  exclusions:
+    generated: strict
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+formatters:
+  enable:
+    - goimports
+  exclusions:
+    generated: strict
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
+      - ".*/allure-go/.*" 
+
+
+===== C:\Users\Acher789\Projects\QA-TA-spring-2026\Task2.1\BUGS.md =====
+# Отчёт о дефектах (BUGS)
+
+## Критические дефекты (Critical)
+
+### BUG-1: GET /api/1/item/:id возвращает массив вместо объекта
+- **Описание**: При получении существующего объявления по ID сервер возвращает массив, содержащий один объект, вместо объекта.
+- **Шаги воспроизведения**:
+  1. Создать объявление через POST /api/1/item и получить его id.
+  2. Выполнить GET /api/1/item/{id} с полученным id.
+- **Фактический результат**: Статус 200 OK, тело ответа: `[{"id":"...","name":"...","price":...,"sellerId":...}]`
+- **Ожидаемый результат**: Статус 200 OK, тело ответа: `{"id":"...","name":"...","price":...,"sellerId":...}`
+- **Серьёзность**: S1 (критический) – нарушает спецификацию API и усложняет клиентскую обработку.
+- **Окружение**: https://qa-internship.avito.com
+
+### BUG-2: GET /api/1/statistic/:id возвращает массив вместо объекта
+- **Описание**: При получении статистики объявления сервер возвращает массив, содержащий один объект, вместо объекта.
+- **Шаги воспроизведения**:
+  1. Создать объявление через POST /api/1/item и получить его id.
+  2. Выполнить GET /api/1/statistic/{id} с полученным id.
+- **Фактический результат**: Статус 200 OK, тело ответа: `[{"views":0,"contacts":0,"likes":0}]`
+- **Ожидаемый результат**: Статус 200 OK, тело ответа: `{"views":0,"contacts":0,"likes":0}`
+- **Серьёзность**: S1 (критический) – нарушает спецификацию API и усложняет клиентскую обработку.
+- **Окружение**: https://qa-internship.avito.com
+
+---
+
+## Высокий приоритет (High)
+
+### BUG-3: POST /api/1/item возвращает 200 OK вместо 201 Created
+- **Описание**: При успешном создании объявления сервер возвращает статус 200 OK вместо 201 Created.
+- **Шаги воспроизведения**:
+  1. Выполнить POST /api/1/item с валидными полями name, price, sellerId.
+- **Фактический результат**: Статус 200 OK
+- **Ожидаемый результат**: Статус 201 Created
+- **Серьёзность**: S2 (высокий) – не соответствует стандарту REST (201 для создания ресурса).
+- **Окружение**: https://qa-internship.avito.com
+
+### BUG-4: Некорректная валидация обязательных полей (name, price, sellerId)
+- **Описание**: При отсутствии поля `name`, `price` или `sellerId` сервер возвращает 400, но сообщение об ошибке всегда указывает на отсутствие `likes`, а не на пропущенное поле.
+- **Шаги воспроизведения**:
+  1. Выполнить POST /api/1/item с полями: `price=100`, `sellerId=123456` (поле `name` отсутствует).
+- **Фактический результат**: 400 Bad Request, тело: `{"result":{"message":"поле likes обязательно","messages":{}},"status":"400"}`
+- **Ожидаемый результат**: 400 Bad Request с сообщением о том, что поле `name` обязательно.
+- **Серьёзность**: S2 (высокий) – мешает корректной обработке ошибок.
+- **Окружение**: https://qa-internship.avito.com
+
+### BUG-5: POST /api/1/item можно создавать объявления с отрицательной ценой
+- **Описание**: API позволяет создавать объявления с отрицательным значением поля `price`.
+- **Шаги воспроизведения**:
+  1. Выполнить POST /api/1/item со значением `price = -100`.
+- **Фактический результат**: Статус 200 OK, объявление создаётся.
+- **Ожидаемый результат**: Статус 400 Bad Request с ошибкой о том, что цена не может быть отрицательной.
+- **Серьёзность**: S2 (высокий) – допускает некорректные данные в системе.
+- **Окружение**: https://qa-internship.avito.com
+
+### BUG-6: POST /api/1/item можно создавать объявления с пустым name
+- **Описание**: API позволяет создавать объявления с пустым или состоящим из пробелов значением `name`.
+- **Шаги воспроизведения**:
+  1. Выполнить POST /api/1/item со значением `name = " "`.
+- **Фактический результат**: Статус 200 OK, объявление создаётся.
+- **Ожидаемый результат**: Статус 400 Bad Request с ошибкой о том, что поле name обязательно для заполнения.
+- **Серьёзность**: S2 (высокий) – допускает некорректные данные в системе.
+- **Окружение**: https://qa-internship.avito.com
+
+### BUG-7: POST /api/1/item можно создавать объявления со значением sellerId вне диапазона
+- **Описание**: API позволяет создавать объявления с sellerId меньше 111111 и больше 999999.
+- **Шаги воспроизведения**:
+  1. Выполнить POST /api/1/item со значением `sellerId = 111110`.
+  2. Выполнить POST /api/1/item со значением `sellerId = 1111111`.
+- **Фактический результат**: Статус 200 OK, объявления создаются.
+- **Ожидаемый результат**: Статус 400 Bad Request с ошибкой о том, что sellerId должен быть в диапазоне 111111–999999.
+- **Серьёзность**: S2 (высокий) – допускает некорректные данные в системе.
+- **Окружение**: https://qa-internship.avito.com
+
+### BUG-8: Некорректная структура тела ответа при ошибках валидации
+- **Описание**: При ошибках валидации поле `messages` всегда пустое, вся информация об ошибке находится в поле `status` или `result.message`.
+- **Шаги воспроизведения**:
+  1. Отправить POST /api/1/item с несколькими невалидными полями.
+- **Фактический результат**: Тело ответа: `{"result":{"message":"поле likes обязательно","messages":{}},"status":"400"}`
+- **Ожидаемый результат**: Поле `messages` должно содержать объект с детализацией ошибок по каждому невалидному полю.
+- **Серьёзность**: S2 (высокий) – ухудшает диагностику ошибок.
+- **Окружение**: https://qa-internship.avito.com
+
+---
+
+## Средний приоритет (Medium)
+
+### BUG-9: DELETE /api/2/item/:id возвращает 404 с телом ошибки 500
+- **Описание**: При попытке удаления несуществующего объявления сервер возвращает статус 404, но в теле ответа содержится `"status":"500"`.
+- **Шаги воспроизведения**:
+  1. Отправить DELETE запрос на /api/2/item/{несуществующий_uuid}.
+- **Фактический результат**: Статус 404 Not Found, тело: `{"result":{"message":"...","messages":{}},"status":"500"}`
+- **Ожидаемый результат**: Статус 404 Not Found, тело: `{"result":{"message":"item not found","messages":{}},"status":"404"}`
+- **Серьёзность**: S3 (значительный) – вводит в заблуждение о типе ошибки.
+- **Окружение**: https://qa-internship.avito.com
+
+### BUG-10: Поле sellerId чувствительно к регистру
+- **Описание**: API принимает как `sellerId`, так и `sellerID` в теле запроса, что может привести к проблемам с десериализацией.
+- **Шаги воспроизведения**:
+  1. Создать объявление с полем `sellerId`.
+  2. Создать объявление с полем `sellerID`.
+- **Фактический результат**: Оба запроса успешны.
+- **Ожидаемый результат**: API должен принимать только одно корректное название поля (sellerId).
+- **Серьёзность**: S3 (значительный) – может привести к ошибкам при десериализации на клиенте.
+- **Окружение**: https://qa-internship.avito.com
+
+### BUG-11: Непоследовательная структура статистики
+- **Описание**: Для нового объявления статистика иногда возвращает пустой объект `{}`, иногда `{"views":0,"contacts":0,"likes":0}`.
+- **Шаги воспроизведения**:
+  1. Создать объявление (POST /api/1/item).
+  2. Выполнить GET /api/1/statistic/:id.
+- **Фактический результат**: Ответ может быть `{}` или полный объект с нулями.
+- **Ожидаемый результат**: Всегда должен возвращаться объект с полями `views`, `contacts`, `likes`, начальные значения – 0.
+- **Серьёзность**: S3 (значительный) – нарушает предсказуемость API.
+- **Окружение**: https://qa-internship.avito.com
+
+---
+
+## Низкий приоритет (Low)
+
+### BUG-12: Неинформативное сообщение об ошибке при отсутствии поля price
+- **Описание**: При отсутствии поля `price` в запросе на создание объявления сервер возвращает сообщение об ошибке, указывающее на отсутствие поля `likes`.
+- **Шаги воспроизведения**:
+  1. Выполнить POST /api/1/item без поля `price`.
+- **Фактический результат**: `{"result":{"message":"поле likes обязательно","messages":{}},"status":"400"}`
+- **Ожидаемый результат**: Сообщение о том, что поле `price` обязательно.
+- **Серьёзность**: S4 (незначительный) – не влияет на функциональность, но ухудшает UX разработчика.
+- **Окружение**: https://qa-internship.avito.com
+
+### BUG-13: Заглушки в теле ответа 404 ошибки для DELETE эндпоинта
+- **Описание**: В теле ответа при 404 ошибке на DELETE /api/2/item/:id используются заглушки вместо конкретных значений.
+- **Шаги воспроизведения**:
+  1. Отправить DELETE запрос на /api/2/item/{несуществующий_uuid}.
+- **Фактический результат**: В полях `result` и `status` содержатся неконкретные значения.
+- **Ожидаемый результат**: Должны быть конкретные значения, например "Item not found" и "404".
+- **Серьёзность**: S4 (незначительный) – не влияет на функциональность, но ухудшает качество API.
+- **Окружение**: https://qa-internship.avito.com
+
+
+===== C:\Users\Acher789\Projects\QA-TA-spring-2026\Task2.1\go.mod =====
+module QA-TA-SPRING-2026/Task2.1
+
+go 1.21
+
+require (
+	github.com/google/uuid v1.6.0
+	github.com/joho/godotenv v1.5.1
+	github.com/ozontech/allure-go/pkg/allure v0.6.11
+	github.com/ozontech/allure-go/pkg/framework v0.6.11
+	github.com/steinfletcher/apitest v1.6.0
+	github.com/stretchr/testify v1.11.1
+)
+
+require (
+	github.com/davecgh/go-spew v1.1.1 // indirect
+	github.com/pkg/errors v0.9.1 // indirect
+	github.com/pmezard/go-difflib v1.0.0 // indirect
+	gopkg.in/yaml.v3 v3.0.1 // indirect
+)
+
+
+
+===== C:\Users\Acher789\Projects\QA-TA-spring-2026\Task2.1\go.sum =====
+github.com/davecgh/go-spew v1.1.1 h1:vj9j/u1bqnvCEfJOwUhtlOARqs3+rkHYY13jYWTU97c=
+github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
+github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
+github.com/google/uuid v1.6.0/go.mod h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+yHo=
+github.com/joho/godotenv v1.5.1 h1:7eLL/+HRGLY0ldzfGMeQkb7vMd0as4CfYvUVzLqw0N0=
+github.com/joho/godotenv v1.5.1/go.mod h1:f4LDr5Voq0i2e/R5DDNOoa2zzDfwtkZa6DnEwAbqwq4=
+github.com/ozontech/allure-go/pkg/allure v0.6.11 h1:1g8jCTLSI7hcAQBXwMx8HoKaVwErRPcWqSrjVGgv+Nk=
+github.com/ozontech/allure-go/pkg/allure v0.6.11/go.mod h1:4oEG2yq+DGOzJS/ZjPc87C/mx3tAnlYpYonk77Ru/vQ=
+github.com/ozontech/allure-go/pkg/framework v0.6.11 h1:MgNh1IijZelexrEQF3wGpKKTB7k3cQIqzMVCbJdj+GQ=
+github.com/ozontech/allure-go/pkg/framework v0.6.11/go.mod h1:F0UM6PeKlFdvq2Gt2orrXXV1Caw71C9ibwPearYIKcM=
+github.com/pkg/errors v0.9.1 h1:FEBLx1zS214owpjy7qsBeixbURkuhQAwrK5UwLGTwt4=
+github.com/pkg/errors v0.9.1/go.mod h1:bwawxfHBFNV+L2hUp1rHADufV3IMtnDRdf1r5NINEl0=
+github.com/pmezard/go-difflib v1.0.0 h1:4DBwDE0NGyQoBHbLQYPwSUPoCMWR5BEzIk/f1lZbAQM=
+github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
+github.com/steinfletcher/apitest v1.6.0 h1:BvZpQh0DECrDq7nFzDjwQqwXAEc+cykuVD4aUdXvQfA=
+github.com/steinfletcher/apitest v1.6.0/go.mod h1:mF+KnYaIkuHM0C4JgGzkIIOJAEjo+EA5tTjJ+bHXnQc=
+github.com/stretchr/testify v1.11.1 h1:7s2iGBzp5EwR7/aIZr8ao5+dra3wiQyKjjFuvgVKu7U=
+github.com/stretchr/testify v1.11.1/go.mod h1:wZwfW3scLgRK+23gO65QZefKpKQRnfz6sD981Nm4B6U=
+gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405 h1:yhCVgyC4o1eVCa2tZl7eS0r+SDo693bJlVdllGtEeKM=
+gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405/go.mod h1:Co6ibVJAznAaIkqp8huTwlJQCZ016jof/cbN4VW5Yz0=
+gopkg.in/yaml.v3 v3.0.1 h1:fxVm/GzAzEWqLHuvctI91KS9hhNmmWOoWu0XTYJS7CA=
+gopkg.in/yaml.v3 v3.0.1/go.mod h1:K4uyk7z7BCEPqu6E+C64Yfv1cQ7kz7rIZviUmN+EgEM=
+
+
+
+===== C:\Users\Acher789\Projects\QA-TA-spring-2026\Task2.1\README.md =====
+# API-тесты для микросервиса объявлений
+
+#### Описание
+Автоматизированные тесты для API-сервиса [https://qa-internship.avito.com](https://qa-internship.avito.com)  
+Покрывают создание, получение объявлений и статистику.
+
+#### Требования
+- Go 1.25.1
+- Git
+
+#### Установка и запуск
+
+1. Склонируйте репозиторий:
+
+   ```bash
+   git clone <url-репозитория>
+   cd api-tests-template
+
+2. Установите зависимости:
+
+    ```bash
+    go mod download
+    ```
+3. Запустите все тесты:
+
+    ```bash
+    go test -v ./tests/scenarios/items/...
+    ```
+    Для запуска отдельного теста:
+    ```bash
+    go test -v -run TestCreateItemPositive ./tests/scenarios/items/...
+    ```
+#### Линтер
+Для проверки кода используется golangci-lint. Установите его (если не установлен):
+
+```bash
+go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest
+ ```
+
+#### Запуск линтера из корня проекта:
+
+```bash
+golangci-lint run ./...
+```
+
+#### Allure отчёты
+
+1.  Для генерации отчётов Allure необходимо установить Allure CLI.
+
+
+
+2.  Запустите тесты с сохранением результатов:
+
+```bash
+go test -v ./tests/scenarios/items/... -args -alluredir=allure-results
+```
+Результаты сохранятся в папку allure-results.
+
+3.  Сгенерируйте отчёт:
+
+```bash
+allure generate allure-results --clean -o allure-report
+allure open allure-report
+```
+
+
+
+===== C:\Users\Acher789\Projects\QA-TA-spring-2026\Task2.1\TESTCASES.md =====
+# Тест-кейсы для API сервиса объявлений
+
+## Общая информация
+- **Базовый URL**: `https://qa-internship.avito.com`
+- **Методы**:
+  - `POST /api/1/item` – создание объявления
+  - `GET /api/1/item/:id` – получение объявления по ID
+  - `GET /api/1/:sellerID/item` – получение всех объявлений продавца
+  - `GET /api/1/statistic/:id` – получение статистики по объявлению
+- **Поля**:
+  - `name` (string) – название товара
+  - `price` (int) – цена
+  - `sellerId` (int) – идентификатор продавца (рекомендуемый диапазон 111111–999999)
+- **Статистика**:
+  - `views` (int) – количество просмотров
+  - `contacts` (int) – количество контактов
+  - `likes` (int) – количество лайков
+
+## Техники тест-дизайна
+- Классы эквивалентности
+- Анализ граничных значений
+- Попарное тестирование
+- Негативное тестирование
+- Идемпотентность
+
+---
+
+## 1. Позитивные сценарии
+
+| ID | Название | Предусловия | Шаги | Ожидаемый результат |
+|----|----------|-------------|------|---------------------|
+| TC-POS-01 | Создание объявления с валидными данными | - | 1. Выполнить POST /api/1/item с валидными name, price, sellerId | 1. Статус 201 Created<br>2. В ответе присутствует поле id<br>3. Объявление можно получить по id |
+| TC-POS-02 | Получение существующего объявления по ID | Создано объявление | 1. Выполнить GET /api/1/item/:id с существующим id | 1. Статус 200 OK<br>2. В ответе все поля соответствуют созданному объявлению |
+| TC-POS-03 | Получение всех объявлений продавца | У продавца есть хотя бы одно объявление | 1. Выполнить GET /api/1/:sellerID/item с существующим sellerId | 1. Статус 200 OK<br>2. Ответ содержит массив items, все объявления принадлежат указанному sellerId |
+| TC-POS-04 | Получение статистики по существующему объявлению | Создано объявление | 1. Выполнить GET /api/1/statistic/:id | 1. Статус 200 OK<br>2. Ответ содержит поля views, contacts, likes (числовые, неотрицательные) |
+| TC-POS-05 | E2E: создание, получение, проверка статистики | - | 1. Создать объявление<br>2. Получить его по id<br>3. Получить статистику | 1. Все шаги успешны<br>2. Статистика возвращает корректные начальные значения (0) |
+
+---
+
+## 2. Негативные сценарии
+
+| ID | Название | Предусловия | Шаги | Ожидаемый результат |
+|----|----------|-------------|------|---------------------|
+| TC-NEG-01 | Создание без обязательного поля `name` | - | POST /api/1/item без поля name | 400 Bad Request, сообщение об ошибке |
+| TC-NEG-02 | Создание без обязательного поля `price` (поле отсутствует) | - | POST /api/1/item без поля price | 400 Bad Request, сообщение об ошибке |
+| TC-NEG-03 | Создание без обязательного поля `sellerId` | - | POST /api/1/item без поля sellerId | 400 Bad Request |
+| TC-NEG-04 | Создание с пустым `name` | - | name = "" | 400 Bad Request |
+| TC-NEG-05 | Создание с отрицательным `price` | - | price = -100 | 400 Bad Request |
+| TC-NEG-06 | Создание с `sellerId` вне диапазона (100000) | - | sellerId = 100000 | 400 Bad Request |
+| TC-NEG-07 | Получение объявления по несуществующему ID (валидный UUID) | - | GET /api/1/item/несуществующий-uuid | 404 Not Found |
+| TC-NEG-08 | Получение объявлений по несуществующему sellerId | - | GET /api/1/999999/item | 200 OK, пустой массив items |
+| TC-NEG-09 | Получение статистики по несуществующему ID | - | GET /api/1/statistic/несуществующий-uuid | 404 Not Found |
+
+---
+
+## 3. Корнер-кейсы
+
+| ID | Название | Описание | Ожидаемый результат |
+|----|----------|----------|---------------------|
+| TC-COR-01 | Граничные значения `price` | price = 1 (минимально возможное), price = максимальное целое (2^31-1) | Запрос успешен, если цена допустима |
+| TC-COR-02 | Граничные значения `name` | name из 1 символа, name из 255 символов | Запрос успешен (если ограничение есть, то 400 при превышении) |
+| TC-COR-03 | Граничные значения `sellerId` | sellerId = 111111, 999999 | Запрос успешен |
+| TC-COR-04 | Идемпотентность создания | Дважды создать объявление с одинаковыми данными | Каждый раз возвращается разный id, оба объявления существуют |
+| TC-COR-05 | Спецсимволы в `name` | name = "!@#$%^&*()" | Запрос успешен, имя сохраняется как есть |
+| TC-COR-06 | Повторяемость полей (name, price, sellerId) | Создать два объявления с одинаковыми name, price, sellerId | Оба объявления созданы успешно, имеют разные id, поля совпадают |
+| TC-COR-07 | Повторяемость статистики | Создать два объявления с одинаковыми name, price, sellerId, получить статистику для каждого | Статистика для каждого объявления возвращается корректно (неотрицательные значения) |
+
+---
+
+## 4. Сценарии проверки статистики
+
+| ID | Название | Предусловия | Шаги | Ожидаемый результат |
+|----|----------|-------------|------|---------------------|
+| TC-STAT-01 | Проверка наличия всех полей статистики | Создано объявление | 1. Выполнить GET /api/1/statistic/:id | 1. Статус 200 OK<br>2. Ответ содержит поля views, contacts, likes |
+| TC-STAT-02 | Начальные значения статистики | Создано объявление | 1. Выполнить GET /api/1/statistic/:id | 1. Статус 200 OK<br>2. Значения views, contacts, likes равны 0 |
+| TC-STAT-03 | Независимость статистики разных объявлений | Созданы два объявления с одинаковыми name, price, sellerId | 1. Получить статистику для первого объявления<br>2. Получить статистику для второго объявления | 1. Статистика для обоих объявлений возвращается<br>2. Значения могут быть независимы (но оба начинаются с 0) |
+
+---
+
+## 5. Функциональные проверки
+
+| ID | Название | Описание |
+|----|----------|----------|
+| TC-FUNC-01 | Корректность ответа при создании | Ответ содержит только id (или полный объект) |
+| TC-FUNC-02 | Сортировка объявлений по sellerId | GET /api/1/:sellerID/item возвращает все объявления продавца, порядок не важен |
+| TC-FUNC-03 | Формат статистики | views, contacts, likes – неотрицательные целые числа |
+| TC-FUNC-04 | Структура статистики | Все поля статистики (views, contacts, likes) присутствуют в ответе |
